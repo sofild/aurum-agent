@@ -1,0 +1,58 @@
+# 类型: 用户配置
+# 说明: Agent主配置文件，控制核心行为
+
+# LLM配置
+llm:
+  provider: "${LLM_PROVIDER}"      # anthropic | openai | azure | deepseek | local
+  model: "${LLM_MODEL}"
+  api_key: "${LLM_API_KEY}"
+  base_url: "${LLM_BASE_URL}"
+  max_tokens: "${LLM_MAX_TOKENS}"
+  temperature: "${LLM_TEMPERATURE}"
+
+# 备用LLM配置
+fallback:
+  provider: "${FALLBACK_PROVIDER}"
+  model: "${FALLBACK_MODEL}"
+  api_key: "${FALLBACK_API_KEY}"
+
+# Agent配置
+agent:
+  name: "${AGENT_NAME}"
+  max_turns: "${AGENT_MAX_TURNS}"
+  context_window: "${AGENT_CONTEXT_WINDOW}"
+
+# Web服务配置
+web:
+  port: "${WEB_PORT}"
+  host: "${WEB_HOST}"
+
+# 工具配置
+tools:
+  enabled:
+    - file_tools
+    - network_tools
+    - command_tools
+  disabled: []
+
+# 权限配置
+permissions:
+  mode: "ask"                      # allow | deny | ask
+  rules:
+    - pattern: "Bash(rm -rf *)"
+      action: "deny"
+    - pattern: "Bash(sudo *)"
+      action: "deny"
+    - pattern: "Bash(del /f /s /q *)"
+      action: "deny"
+
+# 记忆配置
+memory:
+  enabled: true
+  storage: "memory/"
+  max_size: "100MB"
+
+# 日志配置
+logging:
+  level: "${LOG_LEVEL}"
+  format: "json"
