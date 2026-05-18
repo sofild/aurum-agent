@@ -4,7 +4,11 @@ import { createServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { AgentCore } from '../agent/core.js';
 import { loadConfig } from '../config/loader.js';
+import { discoverSkills, loadAllSkills } from '../skills/index.js';
 import type { AppConfig } from '../config/loader.js';
+import type { SkillDefinition } from '../types/index.js';
+
+let sharedSkills: Map<string, SkillDefinition> = new Map();
 
 interface ChatMessage {
   id: string;
@@ -29,6 +33,16 @@ const sessions = new Map<string, Session>();
 
 export async function startWebServer(config?: AppConfig) {
   const appConfig = config || await loadConfig();
+
+  try {
+    const metas = await discoverSkills();
+    if (metas.length > 0) {
+      sharedSkills = await loadAllSkills(metas);
+      console.log(`已加载 ${sharedSkills.size} 个 skills: ${Array.from(sharedSkills.keys()).join(', ')}`);
+    }
+  } catch (error) {
+    console.warn('Skills 加载失败:', (error as Error).message);
+  }
 
   const app = express();
   const server = createServer(app);
@@ -60,7 +74,7 @@ export async function startWebServer(config?: AppConfig) {
       temperature: appConfig.llm.temperature,
       maxTurns: appConfig.agent.maxTurns,
       contextWindow: appConfig.agent.contextWindow,
-    });
+    }, sharedSkills);
 
     const session: Session = {
       id: sessionId,
@@ -70,7 +84,7 @@ export async function startWebServer(config?: AppConfig) {
     };
 
     sessions.set(sessionId, session);
-    res.json({ sessionId, createdAt: session.createdAt });
+    res.json({ sessionId, createdAt: session.createdAt, skillsCount: sharedSkills.size });
   });
 
   app.get('/api/sessions/:sessionId/messages', (req, res) => {
@@ -80,6 +94,17 @@ export async function startWebServer(config?: AppConfig) {
       return;
     }
     res.json(session.messages);
+  });
+
+  app.get('/api/skills', (_req, res) => {
+    const skillList = Array.from(sharedSkills.values()).map(skill => ({
+      name: skill.meta.name,
+      description: skill.meta.description,
+      source: skill.meta.source,
+      scriptsCount: skill.scripts.length,
+      hooksCount: skill.hooks.length,
+    }));
+    res.json({ skills: skillList, count: skillList.length });
   });
 
   app.delete('/api/sessions/:sessionId', (req, res) => {
@@ -152,7 +177,7 @@ export async function startWebServer(config?: AppConfig) {
               temperature: appConfig.llm.temperature,
               maxTurns: appConfig.agent.maxTurns,
               contextWindow: appConfig.agent.contextWindow,
-            });
+            }, sharedSkills);
 
             currentSession = {
               id: sessionId,

@@ -4,6 +4,7 @@ import { ToolRegistry } from '../tools/registry.js';
 import * as fileTools from '../tools/file-tools.js';
 import * as networkTools from '../tools/network-tools.js';
 import * as commandTools from '../tools/command-tools.js';
+import { buildSkillsContext } from '../skills/index.js';
 import type {
   AgentConfig,
   AgentState,
@@ -12,6 +13,7 @@ import type {
   ToolResult,
   AgentEvent,
   TerminationReason,
+  SkillDefinition,
 } from '../types/index.js';
 
 export class AgentCore extends EventEmitter {
@@ -19,12 +21,14 @@ export class AgentCore extends EventEmitter {
   private tools: ToolRegistry;
   private state: AgentState;
   private config: AgentConfig;
+  private skills: Map<string, SkillDefinition>;
 
-  constructor(config: AgentConfig) {
+  constructor(config: AgentConfig, skills?: Map<string, SkillDefinition>) {
     super();
     this.config = config;
     this.llmClient = createLLMClient(config);
     this.tools = new ToolRegistry();
+    this.skills = skills || new Map();
     this.state = {
       messages: [],
       turnCount: 0,
@@ -32,6 +36,52 @@ export class AgentCore extends EventEmitter {
       stopped: false,
     };
     this._registerDefaultTools();
+    this._registerSkillTools();
+  }
+
+  getSkills(): Map<string, SkillDefinition> {
+    return this.skills;
+  }
+
+  private _buildSystemPrompt(): string {
+    if (this.skills.size === 0) return '';
+
+    return buildSkillsContext(this.skills);
+  }
+
+  private _registerSkillTools(): void {
+    if (this.skills.size === 0) return;
+
+    this.tools.register(
+      'use_skill',
+      '加载并读取指定 skill 的完整内容。当需要使用某个已安装 skill 的详细指令时调用此工具。',
+      {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '要加载的 skill 名称' },
+        },
+        required: ['name'],
+      },
+      async (input: Record<string, unknown>) => {
+        const skillName = input.name as string;
+        const skill = this.skills.get(skillName);
+        if (!skill) {
+          return `Skill "${skillName}" not found. Available skills: ${Array.from(this.skills.keys()).join(', ')}`;
+        }
+        let output = `# Skill: ${skill.meta.name}\n\n`;
+        output += `**Description**: ${skill.meta.description}\n`;
+        output += `**Source**: ${skill.meta.source}\n\n`;
+        output += `---\n\n${skill.content}`;
+        if (skill.scripts.length > 0) {
+          output += `\n\n## Available Scripts\n`;
+          for (const script of skill.scripts) {
+            output += `- \`${script.name}\` (${script.type}): ${script.path}\n`;
+          }
+        }
+        return output;
+      },
+      true
+    );
   }
 
   private _registerDefaultTools(): void {
@@ -156,6 +206,16 @@ export class AgentCore extends EventEmitter {
   }
 
   async run(userInput: string): Promise<{ content: string; terminationReason: TerminationReason }> {
+    const systemPrompt = this._buildSystemPrompt();
+    const messages: Message[] = [];
+
+    if (systemPrompt) {
+      messages.push({ role: 'system', content: systemPrompt });
+    }
+
+    messages.push(...this.state.messages);
+    messages.push({ role: 'user', content: userInput });
+
     this.state.messages.push({ role: 'user', content: userInput });
     this.state.turnCount++;
 
@@ -165,7 +225,7 @@ export class AgentCore extends EventEmitter {
 
     try {
       let currentResponse = await this.llmClient.chat(
-        this.state.messages,
+        messages,
         this.tools.getDefinitions()
       );
 
@@ -216,8 +276,10 @@ export class AgentCore extends EventEmitter {
           return { content: 'Error: Maximum turns reached', terminationReason: 'max_turns' };
         }
 
+        const nextMessages = this._buildMessagesForLLM();
+
         currentResponse = await this.llmClient.chat(
-          this.state.messages,
+          nextMessages,
           this.tools.getDefinitions()
         );
 
@@ -238,7 +300,22 @@ export class AgentCore extends EventEmitter {
     }
   }
 
+  private _buildMessagesForLLM(): Message[] {
+    const systemPrompt = this._buildSystemPrompt();
+    const messages: Message[] = [];
+
+    if (systemPrompt) {
+      messages.push({ role: 'system', content: systemPrompt });
+    }
+
+    messages.push(...this.state.messages);
+    return messages;
+  }
+
   async *runStream(userInput: string): AsyncGenerator<AgentEvent, void, unknown> {
+    const messages = this._buildMessagesForLLM();
+    messages.push({ role: 'user', content: userInput });
+
     this.state.messages.push({ role: 'user', content: userInput });
     this.state.turnCount++;
 
@@ -256,8 +333,9 @@ export class AgentCore extends EventEmitter {
 
       while (hasMoreToolCalls) {
         hasMoreToolCalls = false;
+        const streamMessages = this._buildMessagesForLLM();
         const stream = this.llmClient.chatStream(
-          this.state.messages,
+          streamMessages,
           this.tools.getDefinitions()
         );
 

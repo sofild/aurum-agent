@@ -77,3 +77,28 @@ export interface AgentEvent {
   data: unknown;
   timestamp: Date;
 }
+
+export interface SkillMeta {
+  name: string;
+  description: string;
+  path: string;
+  source: string;
+}
+
+export interface SkillDefinition {
+  meta: SkillMeta;
+  content: string;
+  scripts: SkillScript[];
+  hooks: SkillHook[];
+}
+
+export interface SkillScript {
+  name: string;
+  path: string;
+  type: 'bash' | 'node' | 'python';
+}
+
+export interface SkillHook {
+  type: string;
+  command: string;
+}

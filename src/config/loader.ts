@@ -100,7 +100,7 @@ export async function loadConfig(configPath?: string): Promise<AppConfig> {
         apiKey: (interpolated.fallback as Record<string, unknown>).api_key as string,
       } : undefined,
       agent: {
-        name: (interpolated.agent as Record<string, unknown>)?.name as string || 'KV-Agent',
+        name: (interpolated.agent as Record<string, unknown>)?.name as string || 'Aurum-Agent',
         maxTurns: parseInt((interpolated.agent as Record<string, unknown>)?.max_turns as string || '50', 10),
         contextWindow: parseInt((interpolated.agent as Record<string, unknown>)?.context_window as string || '128000', 10),
       },
@@ -143,7 +143,7 @@ export function getDefaultConfig(): AppConfig {
       temperature: parseFloat(process.env.LLM_TEMPERATURE || '0.7'),
     },
     agent: {
-      name: process.env.AGENT_NAME || 'KV-Agent',
+      name: process.env.AGENT_NAME || 'Aurum-Agent',
       maxTurns: parseInt(process.env.AGENT_MAX_TURNS || '50', 10),
       contextWindow: parseInt(process.env.AGENT_CONTEXT_WINDOW || '128000', 10),
     },

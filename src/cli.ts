@@ -5,12 +5,14 @@ import chalk from 'chalk';
 import readline from 'readline';
 import { AgentCore } from './agent/core.js';
 import { loadConfig } from './config/loader.js';
+import { discoverSkills, loadAllSkills } from './skills/index.js';
 import type { AppConfig } from './config/loader.js';
+import type { SkillDefinition } from './types/index.js';
 
 const program = new Command();
 
 program
-  .name('kv-agent')
+  .name('aurum-agent')
   .description('通用AI Agent系统 - CLI模式')
   .version('1.0.0');
 
@@ -20,7 +22,8 @@ program
   .option('-c, --config <path>', '配置文件路径')
   .action(async (options) => {
     const config = await loadConfig(options.config);
-    await startChat(config);
+    const skills = await discoverAndLoadSkills();
+    await startChat(config, skills);
   });
 
 program
@@ -31,7 +34,8 @@ program
   .option('-s, --stream', '流式输出')
   .action(async (prompt, options) => {
     const config = await loadConfig(options.config);
-    await runOnce(config, prompt, options.stream);
+    const skills = await discoverAndLoadSkills();
+    await runOnce(config, prompt, skills, options.stream);
   });
 
 program
@@ -43,11 +47,23 @@ program
     console.log(JSON.stringify(config, null, 2));
   });
 
-async function startChat(appConfig: AppConfig) {
+program
+  .command('skills')
+  .description('列出已安装的 skills')
+  .option('-c, --config <path>', '配置文件路径')
+  .action(async (options) => {
+    await listSkills(options.config);
+  });
+
+async function startChat(appConfig: AppConfig, skills: Map<string, SkillDefinition>) {
   console.log(chalk.cyan('\n╔══════════════════════════════════════╗'));
-  console.log(chalk.cyan('║      🤖 KV-Agent 交互式聊天          ║'));
+  console.log(chalk.cyan('║      🤖 Aurum-Agent 交互式聊天          ║'));
   console.log(chalk.cyan('╚══════════════════════════════════════╝\n'));
   console.log(chalk.gray('输入 "/help" 查看命令，"/exit" 退出\n'));
+
+  if (skills.size > 0) {
+    console.log(chalk.magenta(`已加载 ${skills.size} 个 skills: ${Array.from(skills.keys()).join(', ')}\n`));
+  }
 
   const agent = new AgentCore({
     provider: appConfig.llm.provider,
@@ -58,7 +74,7 @@ async function startChat(appConfig: AppConfig) {
     temperature: appConfig.llm.temperature,
     maxTurns: appConfig.agent.maxTurns,
     contextWindow: appConfig.agent.contextWindow,
-  });
+  }, skills);
 
   const rl = readline.createInterface({
     input: process.stdin,
@@ -129,7 +145,7 @@ async function startChat(appConfig: AppConfig) {
   process.exit(0);
 }
 
-async function runOnce(appConfig: AppConfig, prompt: string, stream = false) {
+async function runOnce(appConfig: AppConfig, prompt: string, skills: Map<string, SkillDefinition>, stream = false) {
   const agent = new AgentCore({
     provider: appConfig.llm.provider,
     model: appConfig.llm.model,
@@ -139,7 +155,7 @@ async function runOnce(appConfig: AppConfig, prompt: string, stream = false) {
     temperature: appConfig.llm.temperature,
     maxTurns: appConfig.agent.maxTurns,
     contextWindow: appConfig.agent.contextWindow,
-  });
+  }, skills);
 
   if (stream) {
     for await (const event of agent.runStream(prompt)) {
@@ -181,6 +197,57 @@ function showHelp() {
   console.log('/reset   - 重置会话');
   console.log('/history - 查看会话历史');
   console.log();
+}
+
+async function discoverAndLoadSkills(): Promise<Map<string, SkillDefinition>> {
+  try {
+    const metas = await discoverSkills();
+    if (metas.length === 0) return new Map();
+
+    const skills = await loadAllSkills(metas);
+    return skills;
+  } catch (error) {
+    console.error(chalk.red('Skills 加载失败:'), (error as Error).message);
+    return new Map();
+  }
+}
+
+async function listSkills(configPath?: string) {
+  console.log(chalk.cyan('\n--- 已安装的 Skills ---\n'));
+
+  const metas = await discoverSkills();
+
+  if (metas.length === 0) {
+    console.log(chalk.gray('未发现任何已安装的 skill'));
+    console.log(chalk.gray('使用 `npx skills add <url> --skill <name>` 安装 skill\n'));
+    return;
+  }
+
+  const skillsBySource = new Map<string, typeof metas>();
+
+  for (const meta of metas) {
+    const sourceSkills = skillsBySource.get(meta.source) || [];
+    sourceSkills.push(meta);
+    skillsBySource.set(meta.source, sourceSkills);
+  }
+
+  const skills = await loadAllSkills(metas);
+
+  for (const [source, sourceMetas] of skillsBySource) {
+    console.log(chalk.yellow(`[${source}]`));
+    for (const meta of sourceMetas) {
+      const skill = skills.get(meta.name);
+      const scripts = skill?.scripts || [];
+      const scriptInfo = scripts.length > 0 ? ` (${scripts.length} scripts)` : '';
+      console.log(`  ${chalk.green('●')} ${meta.name}${scriptInfo}`);
+      if (skill?.meta.description) {
+        console.log(chalk.gray(`    ${skill.meta.description.slice(0, 80)}${skill.meta.description.length > 80 ? '...' : ''}`));
+      }
+    }
+    console.log();
+  }
+
+  console.log(chalk.gray('Skills 搜索路径: .agent/skills, .agent, skills, .trae/skills\n'));
 }
 
 program.parse();

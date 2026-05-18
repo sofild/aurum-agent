@@ -1,5 +1,5 @@
 {
-  "name": "kv-agent",
+  "name": "aurum-agent",
   "version": "1.0.0",
   "description": "通用AI Agent系统，支持CLI和Web双模式",
   "main": "dist/main.js",
